@@ -222,6 +222,47 @@ python src/main_cli.py generate
 
 
 
+### 15-bit Circular Coded Targets
+
+Both `CCT_15bit_black` and `CCT_15bit_white` are available in the GUI and CLI
+for detection and generation. The color names refer to the central disk.
+
+This codebook divides the ring into 15 clockwise sectors: eight sectors have
+the center color, and seven have the background color. Background sectors are
+encoded as 1 for codebook construction. Each code is reduced to its smallest
+cyclic rotation, then the 429 distinct codes are sorted and assigned labels
+**0 through 428**. The first four codebook values are 127, 191, 223, and 239.
+This numbering convention is specific to this codebook, not a universal
+numbering rule for every 15-bit target family.
+
+Decoded IDs, generated filenames, and printed labels use these labels, not
+raw binary code values. `TargetData.id_raw` retains the canonical raw code,
+where sectors matching the center color are 1. Other bit counts retain their
+existing numbering. Invalid 15-bit codebook patterns are rejected.
+
+The shared `cct_15bit` section in `settings.yaml` configures both detection and
+generation. Its center, middle, and outer radii default to **1 : 2.5 : 4**.
+The square size defaults to 10, leaving room for the border and printed label.
+Other CCT types continue to use `cct_decoder` and `cct_generator` settings.
+The `cct_generator` appearance settings still control borders, center points,
+and printed label visibility for all CCT types.
+
+Generate all 429 black-center targets (PNG, SVG, and PDF are supported):
+
+```bash
+python src/main_cli.py generate --type CCT_15bit_black --res-folder results/cct15 --res-image-type png --res-max-images all
+```
+
+Detect white-center targets in an image folder:
+
+```bash
+python src/main_cli.py find --type CCT_15bit_white --input-folder data/cct15 --res-folder results/cct15_found
+```
+
+Use the matching center color for the input images. Rotation does not change
+the decoded label. A generation limit above 429 is capped at the codebook size.
+
+
 ## Photogrammetry Integration Tools
 
 This PGT-Toolkit includes specialized Python scripts for seamlessly importing the detected coded targets into popular photogrammetry software.

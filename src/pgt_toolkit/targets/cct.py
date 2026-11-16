@@ -12,6 +12,8 @@ import cv2
 import math
 import svgwrite
 import numpy as np
+from functools import cache
+from itertools import combinations
 from pathlib import Path
 from typing import List, Tuple
 from PIL import Image
@@ -24,7 +26,7 @@ from app.settings import settings
 from app.logger import logger as log
 from utils.image import ImageUtils
 from utils.image import ImageUtils as TEST
-from utils.image import Image, ImageBinary
+from utils.image import Image, ImageBinary, ImageMeta
 from utils.math import MathUtils
 from utils.bit import BitUtils
 from utils.color import ColorUtils
@@ -32,6 +34,43 @@ from targets.target_data import TargetData, TargetTypeUtils
 from targets.bt_drawer import BTDrawer
 from targets.bt_decoder import BTDecoder, Contour, Hierarchy
 from targets.bt_generator import BTGenerator
+
+
+class CCT15Codec:
+    """Maps 15-bit, eight-foreground-sector patterns to labels 0 through 428."""
+
+    BIT_COUNT = 15
+    MASK = (1 << BIT_COUNT) - 1
+
+    @staticmethod
+    @cache
+    def codes() -> Tuple[int, ...]:
+        return tuple(sorted({
+            BitUtils.bits_to_id(
+                BitUtils.int_to_bits(sum(1 << bit for bit in positions), 15), 15
+            )
+            for positions in combinations(range(15), 7)
+        }))
+
+    @staticmethod
+    @cache
+    def _labels_by_code() -> dict[int, int]:
+        return {code: label for label, code in enumerate(CCT15Codec.codes())}
+
+    @staticmethod
+    def encode(label: int) -> List[int]:
+        codes = CCT15Codec.codes()
+        if not 0 <= label < len(codes):
+            raise ValueError("CCT15 label must be in the range [0, 428].")
+        return BitUtils.int_to_bits(codes[label] ^ CCT15Codec.MASK, 15)
+
+    @staticmethod
+    def decode(raw_id: int) -> Optional[int]:
+        if not 0 <= raw_id <= CCT15Codec.MASK:
+            return None
+        blank_bits = BitUtils.int_to_bits(raw_id ^ CCT15Codec.MASK, 15)
+        code = BitUtils.bits_to_id(blank_bits, 15)
+        return CCT15Codec._labels_by_code().get(code)
 
 
 # --------------------------------------------
@@ -82,6 +121,7 @@ class CCTDrawer(BTDrawer):
         """
         # Load settings
         CCTDrawer._load_settings()
+        CCTDecoderSettings.load(TargetTypeUtils.get_metadata(target.type)[1])
 
         # Get length and scale factor
         (h, w) = ImageUtils.get_image_dimensions(image)
@@ -157,16 +197,19 @@ class CCTDrawer(BTDrawer):
 ### Class for keeping settings for CCT targets decoder ###
 class CCTDecoderSettings:
     @classmethod
-    def load(cls):
+    def load(cls, code_bit_number: int = 0):
         # Target geometry settings
+        geometry_section = "cct_15bit" if code_bit_number == 15 else "cct_decoder"
         cls.TARGET_CENTER_RING_RADIUS_OUT = settings.get(
-            "cct_decoder.target_center_ring_radius_out"
+            f"{geometry_section}.target_center_ring_radius_out", 1.0
         )  # e.g. 1
         cls.TARGET_MIDDLE_RING_RADIUS_OUT = settings.get(
-            "cct_decoder.target_middle_ring_radius_out"
+            f"{geometry_section}.target_middle_ring_radius_out",
+            2.5 if code_bit_number == 15 else 2.0,
         )  # e.g. 2
         cls.TARGET_OUTER_RING_RADIUS_OUT = settings.get(
-            "cct_decoder.target_outer_ring_radius_out"
+            f"{geometry_section}.target_outer_ring_radius_out",
+            4.0 if code_bit_number == 15 else 3.0,
         )  # e.g. 3
         # cls.TARGET_SQUARE_SIZE = settings.get("cct_decoder.target_square_size") # e.g. 8
 
@@ -189,6 +232,10 @@ class CCTDecoder(BTDecoder):
     @staticmethod
     def _load_settings():
         CCTDecoderSettings.load()
+
+    def _init_input_data(self, target_type: str, image: Image, image_meta: ImageMeta):
+        super()._init_input_data(target_type, image, image_meta)
+        CCTDecoderSettings.load(self.target_code_number)
 
     # --- Contour filtering functions ---
     def _filter_candidate_target_contours(
@@ -301,9 +348,14 @@ class CCTDecoder(BTDecoder):
         # --- 2. Decode the Target ID ---
 
         # Read target ID
-        target_id = self._read_cct_target_id(
+        target_id_raw = self._read_cct_target_id(
             proc_target_image_bin, self.target_code_number, self.target_color
         )
+        target_id = target_id_raw
+        if self.target_code_number == 15:
+            target_id = CCT15Codec.decode(target_id_raw)
+            if target_id is None:
+                return None
 
         # --------------------------------------------------------------------------
         # --- 3. Package Decoded Target Data for Returning ---
@@ -313,7 +365,7 @@ class CCTDecoder(BTDecoder):
             self._image_meta,
             self.target_type,
             target_id,
-            target_id, # Raw ID is same as decoded ID for CCT
+            target_id_raw,
             "ellipse",
             target_center_ellipse,
             self._image_threshold_mode,
@@ -590,21 +642,25 @@ class CCTDecoder(BTDecoder):
 ### Class for keeping settings for CCT targets generator ###
 class CCTGeneratorSettings:
     @classmethod
-    def load(cls):
+    def load(cls, code_bit_number: int = 0):
         # Target geometry settings
         cls.LENGTH_UNIT = settings.get("cct_generator.length_unit")  # e.g. cm
 
+        geometry_section = "cct_15bit" if code_bit_number == 15 else "cct_generator"
         cls.TARGET_CENTER_RING_RADIUS_OUT = settings.get(
-            "cct_generator.target_center_ring_radius_out"
+            f"{geometry_section}.target_center_ring_radius_out", 1.0
         )  # e.g. 1 cm
         cls.TARGET_MIDDLE_RING_RADIUS_OUT = settings.get(
-            "cct_generator.target_middle_ring_radius_out"
+            f"{geometry_section}.target_middle_ring_radius_out",
+            2.5 if code_bit_number == 15 else 2.0,
         )  # e.g. 2 cm
         cls.TARGET_OUTER_RING_RADIUS_OUT = settings.get(
-            "cct_generator.target_outer_ring_radius_out"
+            f"{geometry_section}.target_outer_ring_radius_out",
+            4.0 if code_bit_number == 15 else 3.0,
         )  # e.g. 3 cm
         cls.TARGET_SQUARE_SIZE = settings.get(
-            "cct_generator.target_square_size"
+            f"{geometry_section}.target_square_size",
+            10.0 if code_bit_number == 15 else 8.0,
         )  # e.g. 8 cm
 
         cls.TARGET_BOUNDARY_THICKNESS = settings.get(
@@ -630,8 +686,18 @@ class CCTGeneratorSettings:
 class CCTGenerator(BTGenerator):
     # --- Settings ---
     @staticmethod
-    def _load_settings():
-        CCTGeneratorSettings.load()
+    def _load_settings(code_bit_number: int = 0):
+        CCTGeneratorSettings.load(code_bit_number)
+
+    @staticmethod
+    def _get_target_id(target_id_bits: List[int], code_bit_number: int) -> int:
+        raw_id = BitUtils.bits_to_id(target_id_bits, code_bit_number)
+        if code_bit_number == 15:
+            label = CCT15Codec.decode(raw_id)
+            if label is None:
+                raise ValueError("Invalid 15-bit CCT pattern.")
+            return label
+        return raw_id
 
     # --- Generate targets images ---
     @staticmethod
@@ -672,18 +738,16 @@ class CCTGenerator(BTGenerator):
         Returns:
             int: The total number of unique target images successfully generated and saved.
 
-        @Note: Currently only supports CCT targets with a 'black' center.
+        @Note: White centers are supported for the 15-bit codebook only.
         """
-        # Load settings
-        CCTGenerator._load_settings()
-
         # Get metadata (bit number, center color) from the target type
         _target_type_name, code_bit_number, target_center_color = (
             TargetTypeUtils.get_metadata(target_type)
         )
+        CCTGenerator._load_settings(code_bit_number)
 
         # Validate the color
-        if target_center_color != "black":
+        if target_center_color != "black" and code_bit_number != 15:
             log.warning(
                 f"CCT targets generation only supports 'black' target centers. "
                 f"Ignoring request for '{target_center_color}'."
@@ -701,22 +765,30 @@ class CCTGenerator(BTGenerator):
         # Get target_id list in bit format for generation
         target_id_bits_list = []
         max_int_value = 2**code_bit_number
+        if code_bit_number == 15:
+            max_int_value = len(CCT15Codec.codes())
         max_ids_number = res_max_images_to_generate
         if max_ids_number == -1:
             max_ids_number = max_int_value  # generate all possible unique target images
 
-        for ii in range(0, max_int_value):
-            if progress_callback:
-                progress_callback.emit(100 * ii / max_int_value)
+        if code_bit_number == 15:
+            target_id_bits_list = [
+                CCT15Codec.encode(label)
+                for label in range(min(max_ids_number, max_int_value))
+            ]
+        else:
+            for ii in range(0, max_int_value):
+                if progress_callback:
+                    progress_callback.emit(100 * ii / max_int_value)
 
-            target_id_bits = BitUtils.id_to_bits(
-                ii, code_bit_number
-            )  # e.g. [1, 0, 1, 0] for ii=5, N=4
-            if target_id_bits not in target_id_bits_list:
-                target_id_bits_list.append(target_id_bits)
+                target_id_bits = BitUtils.id_to_bits(
+                    ii, code_bit_number
+                )  # e.g. [1, 0, 1, 0] for ii=5, N=4
+                if target_id_bits not in target_id_bits_list:
+                    target_id_bits_list.append(target_id_bits)
 
-                if len(target_id_bits_list) >= max_ids_number:
-                    break
+                    if len(target_id_bits_list) >= max_ids_number:
+                        break
 
         # Determine the correct generate and save functions
         if res_image_type.lower() in ImageUtils.SUPPORT_RASTER_IMAGE_TYPES:
@@ -737,20 +809,23 @@ class CCTGenerator(BTGenerator):
             return 0
 
         # Generate targets images and save them
-        for target_id_bits in target_id_bits_list:
+        for target_index, target_id_bits in enumerate(target_id_bits_list):
             # Generate target (raster image or SVG string/image)
             target_image_content = generator_target_image__func__(
-                target_id_bits, code_bit_number, res_image_size_px
+                target_id_bits, code_bit_number, res_image_size_px,
+                target_center_color=target_center_color,
             )
 
             # Save target content
-            target_id = BitUtils.bits_to_id(target_id_bits, len(target_id_bits))
+            target_id = CCTGenerator._get_target_id(target_id_bits, code_bit_number)
             target_image_path = os.path.join(
                 res_folder_path, f"{target_id}.{res_image_type}"
             )
 
             # Save the generated image
             save_image__func__(target_image_path, target_image_content)
+            if code_bit_number == 15 and progress_callback:
+                progress_callback.emit(int(100 * (target_index + 1) / len(target_id_bits_list)))
 
         # Return the number of the generated target images
         return len(target_id_bits_list)
@@ -758,7 +833,8 @@ class CCTGenerator(BTGenerator):
     # --- Raster image generation (PNG, JPG, ...) ---
     @staticmethod
     def _generate_target_image_black(
-        target_id_bits: str, code_bit_number: int, image_size: int
+        target_id_bits: List[int], code_bit_number: int, image_size: int,
+        target_center_color: str = "black",
     ) -> Image:
         """
         Returns the generated CCT target as an raster image for the input target_id_bits.
@@ -768,6 +844,8 @@ class CCTGenerator(BTGenerator):
         # Colors
         color_black = ColorUtils.COLOR_BLACK
         color_white = ColorUtils.COLOR_WHITE
+        if target_center_color == "white":
+            color_black, color_white = color_white, color_black
 
         # The input variable
         image_size_r = image_size / 2.0
@@ -871,7 +949,8 @@ class CCTGenerator(BTGenerator):
         # --- 4. Draw Target ID Text at the Bottom ---
         if CCTGeneratorSettings.DRAW_TARGET_ID_ON:
             CCTGenerator._draw_target_id_text(
-                image, target_id_bits, code_bit_number, color_black
+                image, target_id_bits, code_bit_number, color_black,
+                target_center_color,
             )
 
         # --- 5. Return the image ---
@@ -891,15 +970,18 @@ class CCTGenerator(BTGenerator):
     @staticmethod
     def _draw_target_id_text(
         image: Image,
-        target_id_bits: str,
+        target_id_bits: List[int],
         code_bit_number: int,
         color_black=ColorUtils.COLOR_BLACK,
+        target_center_color: str = "black",
     ):
         # 1. Process input variable
         image_size = ImageUtils.get_square_image_size(image)
 
-        target_id = BitUtils.bits_to_id(target_id_bits, len(target_id_bits))
-        target_type = TargetTypeUtils.build_cct_target_type(code_bit_number, "black")
+        target_id = CCTGenerator._get_target_id(target_id_bits, code_bit_number)
+        target_type = TargetTypeUtils.build_cct_target_type(
+            code_bit_number, target_center_color
+        )
         target_id_text = f"{target_id} : {target_type}"
 
         text = target_id_text
@@ -961,6 +1043,7 @@ class CCTGenerator(BTGenerator):
         target_id_bits: List[int],
         code_bit_number: int,
         res_image_size: int = None,  # Ignored for SVG
+        target_center_color: str = "black",
     ) -> str:
         """
         Returns the generated CCT target as an SVG string (vector format).
@@ -968,6 +1051,8 @@ class CCTGenerator(BTGenerator):
         # --- 1.2. Setup Variables ---
         color_black = ColorUtils.COLOR_BLACK_HEX
         color_white = ColorUtils.COLOR_WHITE_HEX
+        if target_center_color == "white":
+            color_black, color_white = color_white, color_black
 
         # Use the physical size from settings
         length_unit = CCTGeneratorSettings.LENGTH_UNIT  # e.g. cm
@@ -1062,7 +1147,8 @@ class CCTGenerator(BTGenerator):
         if CCTGeneratorSettings.DRAW_TARGET_ID_ON:
             target_id_color = color_black
             CCTGenerator._draw_target_id_text_svg(
-                dwg, image_size, target_id_bits, code_bit_number, target_id_color
+                dwg, image_size, target_id_bits, code_bit_number, target_id_color,
+                target_center_color,
             )
 
         # --- 5. Return the SVG string ---
@@ -1122,11 +1208,14 @@ class CCTGenerator(BTGenerator):
         target_id_bits: List[int],
         code_bit_number: int,
         color_black: str,
+        target_center_color: str = "black",
     ):
         """Renders the target ID text using SVG text elements."""
         # 0. Get target id text
-        target_id = BitUtils.bits_to_id(target_id_bits, len(target_id_bits))
-        target_type = TargetTypeUtils.build_cct_target_type(code_bit_number, "black")
+        target_id = CCTGenerator._get_target_id(target_id_bits, code_bit_number)
+        target_type = TargetTypeUtils.build_cct_target_type(
+            code_bit_number, target_center_color
+        )
         target_id_text = f"{target_id} : {target_type}"
 
         # Calculate text position (bottom-center)

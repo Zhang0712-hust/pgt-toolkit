@@ -139,6 +139,13 @@ cct_decoder:
   target_square_size: 8.0 # The size of the whole target square side
 
 
+cct_15bit:
+  target_center_ring_radius_out: 1.0
+  target_middle_ring_radius_out: 2.5
+  target_outer_ring_radius_out: 4.0
+  target_square_size: 10.0
+
+
 ### CCT Generator ###
 cct_generator: 
   # --- Target geometry settings (change them carefully) --

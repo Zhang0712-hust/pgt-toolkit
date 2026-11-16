@@ -14,3 +14,6 @@ Thumbs.db
 *.log
 *.tmp
 __tmp__
+
+# Test files
+tests/

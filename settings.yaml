@@ -134,9 +134,16 @@ cct_decoder:
   # --- Target geometry settings (change them carefully) --
   # Note: next settings are in some length unit; e.g. cm
   target_center_ring_radius_out: 1.0 # The outer radius of the target center
-  target_middle_ring_radius_out: 2.0 # The outer radius of the middle area that divides the target center and the coding ring 
-  target_outer_ring_radius_out: 3.0 # The outer radius of the coding ring
+  target_middle_ring_radius_out: 2.5 # The outer radius of the middle area that divides the target center and the coding ring 
+  target_outer_ring_radius_out: 4.0 # The outer radius of the coding ring
   target_square_size: 8.0 # The size of the whole target square side
+
+
+cct_15bit:
+  target_center_ring_radius_out: 1.0
+  target_middle_ring_radius_out: 2.5
+  target_outer_ring_radius_out: 4.0
+  target_square_size: 10.0
 
 
 ### CCT Generator ###

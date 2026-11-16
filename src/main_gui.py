@@ -52,6 +52,8 @@ TARGET_TYPES = [
     "HRCT_9dots_black",
     "CCT_8bit_black",
     "CCT_12bit_black",
+    "CCT_15bit_black",
+    "CCT_15bit_white",
 ]
 
 

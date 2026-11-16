@@ -161,7 +161,8 @@ class TargetData:
     def is_decoded(self) -> bool:
         """
         Checks if the target has been successfully decoded.
-        A target is considered decoded if its ID is an integer and is between 1 and 99
+        The 15-bit CCT codebook uses labels 0 through 428. Other target types
+        retain the legacy ID range between 1 and 99 (exclusive).
 
         This implementation uses early exits for clarity and explicit type checking.
         """
@@ -172,6 +173,9 @@ class TargetData:
         # 2. Check if ID is an integer (returns False if not an int, e.g., a string)
         if not isinstance(self.id, int):
             return False
+
+        if self.is_cct_target() and TargetTypeUtils.get_metadata(self.type)[1] == 15:
+            return 0 <= self.id < 429
 
         # 3. If we reach this point, we know self.id is a non-None integer.
         # Now, return True only if the ID is positive and less than 99.
