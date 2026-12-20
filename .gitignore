@@ -16,4 +16,5 @@ Thumbs.db
 __tmp__
 
 # Test files
-tests/
+tests/*
+!tests/test_cct_reflective.py

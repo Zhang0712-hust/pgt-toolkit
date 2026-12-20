@@ -250,6 +250,16 @@ class TargetDataUtils:
                 x_diff = abs(new_target.center_pt_x - existing_target.center_pt_x)
                 y_diff = abs(new_target.center_pt_y - existing_target.center_pt_y)
                 is_close = (x_diff < coord_tolerance) and (y_diff < coord_tolerance)
+                if (
+                    not is_close
+                    and new_target.id == existing_target.id
+                    and new_target.type == existing_target.type
+                    and new_target.is_cct_target()
+                ):
+                    center_diameter = min(
+                        *new_target.geometry_data[1], *existing_target.geometry_data[1]
+                    )
+                    is_close = x_diff**2 + y_diff**2 < (0.1 * center_diameter)**2
 
                 if is_close:
 

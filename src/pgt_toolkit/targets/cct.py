@@ -241,7 +241,9 @@ class CCTDecoder(BTDecoder):
     def _filter_candidate_target_contours(
         self, contours: List[Contour], hierarchy: Optional[Hierarchy]
     ) -> List[Contour]:
-        return self._filter_candidate_target_contours__shape_circular(contours)
+        return self._filter_candidate_target_contours__shape_circular(
+            contours, simplify_rough_edges=True
+        )
 
     # --- Target recognition and decoding functions ---
     def _extract_target_data(
@@ -360,6 +362,8 @@ class CCTDecoder(BTDecoder):
         # --------------------------------------------------------------------------
         # --- 3. Package Decoded Target Data for Returning ---
 
+        target_center_ellipse = self._refine_center_ellipse(image, target_center_ellipse)
+
         # Create TargetData object for returning
         target_data = TargetData(
             self._image_meta,
@@ -380,6 +384,50 @@ class CCTDecoder(BTDecoder):
 
         # Return
         return target_data
+
+    def _refine_center_ellipse(self, image: Image, ellipse: tuple) -> tuple:
+        """Fit the original-image edge instead of the threshold-dependent outline."""
+        center, axes, angle = ellipse
+        angles = np.linspace(0, 2 * np.pi, 120, endpoint=False)
+        axis_x = np.cos(angles) * axes[0] / 2
+        axis_y = np.sin(angles) * axes[1] / 2
+        rotation = np.deg2rad(angle)
+        offsets = np.column_stack((
+            axis_x * np.cos(rotation) - axis_y * np.sin(rotation),
+            axis_x * np.sin(rotation) + axis_y * np.cos(rotation),
+        ))
+        radii = np.linspace(0.82, 1.18, 73)
+        sample_points = np.asarray(center) + offsets[:, None, :] * radii[None, :, None]
+        sample_x, sample_y = sample_points.astype(np.float32).transpose(2, 0, 1)
+        height, width = image.shape[:2]
+        in_bounds = (
+            (sample_x >= 0) & (sample_x <= width - 1)
+            & (sample_y >= 0) & (sample_y <= height - 1)
+        ).all(axis=1)
+        strip = cv2.remap(image, sample_x, sample_y, cv2.INTER_LINEAR)
+        gray = ImageUtils.convert_image_to_gray(strip).astype(np.float32)
+        profiles = cv2.GaussianBlur(gray, (7, 1), 0)
+        polarity = -1 if self.target_color == "white" else 1
+        contrast = polarity * (profiles[:, -8:].mean(axis=1) - profiles[:, :8].mean(axis=1))
+        gradients = polarity * np.diff(profiles, axis=1)
+        peaks = gradients.argmax(axis=1)
+        valid = in_bounds & (contrast >= 25) & (peaks > 0) & (peaks < gradients.shape[1] - 1)
+        ray_indices = np.flatnonzero(valid)
+        if ray_indices.size < 0.75 * angles.size:
+            return ellipse
+
+        edge_indices = peaks[ray_indices]
+        edge_points = (sample_points[ray_indices, edge_indices]
+                       + sample_points[ray_indices, edge_indices + 1]) / 2
+        refined = cv2.fitEllipse(edge_points.astype(np.float32))
+        refined_center, refined_axes, _ = refined
+        axis_ratios = np.asarray(refined_axes) / axes
+        if (
+            np.linalg.norm(np.asarray(refined_center) - center) > 0.1 * min(axes)
+            or not np.all((0.85 <= axis_ratios) & (axis_ratios <= 1.15))
+        ):
+            return ellipse
+        return refined
 
     def _is_cct_target(self, processed_target_image_bin: ImageBinary) -> bool:
         """

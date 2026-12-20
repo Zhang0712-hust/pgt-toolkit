@@ -279,7 +279,7 @@ class BTDecoder(ABC):
         pass
 
     def _filter_candidate_target_contours__shape_circular(
-        self, contours: List[Contour]
+        self, contours: List[Contour], simplify_rough_edges: bool = False
     ) -> List[Contour]:
         """
         Filters the input list of contours based on a set of criteria to identify candidates
@@ -326,7 +326,8 @@ class BTDecoder(ABC):
 
         # Filter the counters to identify potential target contours
         filtered_contours = self._filter_contours_by_size_and_circularity(
-            contours, min_length, max_length, min_area, max_area, circularity_threshold
+            contours, min_length, max_length, min_area, max_area, circularity_threshold,
+            simplify_rough_edges=simplify_rough_edges,
         )
 
         return filtered_contours
@@ -339,6 +340,7 @@ class BTDecoder(ABC):
         contour_min_area,
         contour_max_area,
         contour_circularity_threshold,
+        simplify_rough_edges: bool = False,
     ) -> List[Contour]:
         """
         Filters a list of input contours based on predefined size constraints (length and area)
@@ -378,6 +380,17 @@ class BTDecoder(ABC):
             contour_circularity = MathUtils.calc_contour_circularity(
                 contour_area, contour_length
             )
+            if simplify_rough_edges and contour_circularity < contour_circularity_threshold:
+                hull_area = cv2.contourArea(cv2.convexHull(contour))
+                if contour_area < 0.975 * hull_area:
+                    continue
+                epsilon = min(1.25, 0.02 * math.sqrt(contour_area))
+                simplified = cv2.approxPolyDP(contour, epsilon, True)
+                simplified_length = cv2.arcLength(simplified, True)
+                if simplified_length > 0:
+                    contour_circularity = MathUtils.calc_contour_circularity(
+                        cv2.contourArea(simplified), simplified_length
+                    )
             if contour_circularity < contour_circularity_threshold:
                 continue
 
